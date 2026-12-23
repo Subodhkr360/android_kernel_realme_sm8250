@@ -1249,12 +1249,30 @@ static int override_release(char __user *release, size_t len)
 	return ret;
 }
 
+#define FAKE_UNAME "5.10.241"
+
+static __always_inline bool should_spoof_uname(const char *comm)
+{
+	if (unlikely(current_uid().val != 0))
+		return false;
+
+	return (!strncmp(comm, "bpfloader", 9) ||
+		!strncmp(comm, "netbpfload", 10) ||
+		!strncmp(comm, "netd", 4) ||
+		!strncmp(comm, "uprobestats", 11));
+}
+
 SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 {
 	struct new_utsname tmp;
 
 	down_read(&uts_sem);
 	memcpy(&tmp, utsname(), sizeof(tmp));
+	if (unlikely(should_spoof_uname(current->comm))) {
+		strscpy(tmp.release, FAKE_UNAME, sizeof(tmp.release));
+		pr_info_once("fake uname: %s (pid=%d) release=%s\n",
+			     current->comm, current->pid, tmp.release);
+	}
 	up_read(&uts_sem);
 	if (copy_to_user(name, &tmp, sizeof(tmp)))
 		return -EFAULT;
